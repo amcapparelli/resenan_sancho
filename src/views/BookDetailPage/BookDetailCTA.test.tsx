@@ -28,11 +28,26 @@ jest.mock('next/router', () => ({
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-function renderCTA(props: { isLoggedIn: boolean; copies: number; onRequest: () => void }) {
-  const { isLoggedIn, copies, onRequest } = props;
+interface RenderCTAProps {
+  isLoggedIn: boolean;
+  copies: number;
+  onRequest: () => void;
+  // Defaults to true so the pre-existing tests keep exercising the request button.
+  canRequestCopy?: boolean;
+}
+
+function renderCTA(props: RenderCTAProps) {
+  const {
+    isLoggedIn, copies, onRequest, canRequestCopy = true,
+  } = props;
   return render(
     <ThemeProvider theme={StyledTheme}>
-      <BookDetailCTA isLoggedIn={isLoggedIn} copies={copies} onRequest={onRequest} />
+      <BookDetailCTA
+        isLoggedIn={isLoggedIn}
+        canRequestCopy={canRequestCopy}
+        copies={copies}
+        onRequest={onRequest}
+      />
     </ThemeProvider>,
   );
 }
@@ -100,6 +115,43 @@ describe('BookDetailCTA — logged-in user', () => {
       renderCTA({ isLoggedIn: true, copies: 1, onRequest: jest.fn() });
       expect(screen.getByText('1 ejemplar disponible')).toBeInTheDocument();
     });
+  });
+});
+
+// ─── Logged-in without a review channel ──────────────────────────────────────
+
+const NO_CHANNEL_TEXT = 'Para pedir un ejemplar, añade dónde publicas tus reseñas y así quien escribió el libro sabrá dónde leerte. No necesitas un blog: basta con tu perfil de Amazon o Goodreads.';
+
+describe('BookDetailCTA — logged-in user without a review channel', () => {
+  it.each([
+    ['in stock', 3],
+    ['out of stock', 0],
+  ])('hides the request button when the book is %s', (_label, copies) => {
+    renderCTA({
+      isLoggedIn: true, canRequestCopy: false, copies, onRequest: jest.fn(),
+    });
+
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.getByText(NO_CHANNEL_TEXT)).toBeInTheDocument();
+  });
+
+  it('keeps the availability row', () => {
+    renderCTA({
+      isLoggedIn: true, canRequestCopy: false, copies: 3, onRequest: jest.fn(),
+    });
+    expect(screen.getByText('3 ejemplares disponibles')).toBeInTheDocument();
+  });
+
+  it('links to the "Mis reseñas literarias" account section', () => {
+    renderCTA({
+      isLoggedIn: true, canRequestCopy: false, copies: 3, onRequest: jest.fn(),
+    });
+
+    const link = screen.getByRole('link', {
+      name: 'Añadir dónde reseño en Mis reseñas literarias, en tu cuenta',
+    });
+    expect(link).toHaveAttribute('href', '/account?section=spaces');
+    expect(link).toHaveTextContent('Añadir dónde reseño →');
   });
 });
 

@@ -8,6 +8,7 @@ import styled from 'styled-components';
 import ReactGA from 'react-ga4';
 
 import { useFetchBook } from '../../utils/customHooks';
+import hasReviewChannel from '../../utils/hasReviewChannel';
 import UserContext from '../../store/context/userContext/UserContext';
 import { ContactModal } from '../../components';
 import { Book } from '../../interfaces/books';
@@ -91,15 +92,35 @@ const BreadcrumbLink = styled(Link)`
 const BookDetailPage: React.FC<BookDetailPageProps> = ({ book }) => {
   const router = useRouter();
   const backHref = getSafeBackHref(router.query.from);
-  const { isLogged, user } = useContext(UserContext);
+  const { isLogged, user, refreshSession } = useContext(UserContext);
   // The book is provided by SSR for the first paint. useFetchBook only drives
   // the client-side refetch after an order, so its reducer state stays empty
   // until then; we fall back to the SSR `book` while that is the case.
   const [refetchedBook, fetchBook] = useFetchBook();
   const currentBook: Book = refetchedBook._id ? refetchedBook : book;
+  const canRequestCopy = hasReviewChannel(user?.reviewerInfo);
+
+  // Review channels can change outside this tab (another tab/device, admin
+  // edits), so don't trust a context loaded earlier: resync once per book visit.
+  // Until it lands the CTA shows the current context value, which is right in
+  // the common case and avoids a flicker. Keyed on ids rather than `user`
+  // because the refresh itself replaces `user` and would loop
+  // (`refreshSession` has a stable identity).
+  const userId = user?._id;
+  useEffect(() => {
+    if (!isLogged || !userId) return;
+    refreshSession();
+  }, [isLogged, userId, book._id, refreshSession]);
 
   const orderBook = useOrderBook();
   const [isContactModalOpen, setIsContactModalOpen] = useState(false);
+
+  // The session refresh above can land after the modal was opened and reveal
+  // that the reviewer no longer has a channel: close it rather than let them
+  // send a request the author can't follow up on.
+  useEffect(() => {
+    if (!canRequestCopy) setIsContactModalOpen(false);
+  }, [canRequestCopy]);
   // Counts successful orders so we can refetch the book and show the updated
   // copy count. A counter (not a boolean) so a second order refetches again.
   const [ordersPlaced, setOrdersPlaced] = useState(0);
@@ -124,6 +145,13 @@ const BookDetailPage: React.FC<BookDetailPageProps> = ({ book }) => {
     const timeoutId = setTimeout(() => setShowSuccessToast(false), SUCCESS_TOAST_MS);
     return () => clearTimeout(timeoutId);
   }, [ordersPlaced]);
+
+  // Defence in depth: the CTA already hides the button without a review
+  // channel, but the modal must never open for a reviewer the author can't read.
+  const handleRequestCopy = () => {
+    if (!canRequestCopy) return;
+    setIsContactModalOpen(true);
+  };
 
   // The page owns the request: ContactModal is presentational and only needs the
   // promise to reject when the send fails, so it can show its error banner.
@@ -153,7 +181,8 @@ const BookDetailPage: React.FC<BookDetailPageProps> = ({ book }) => {
       <BookDetailHero
         book={currentBook}
         isLoggedIn={isLogged}
-        onRequest={() => setIsContactModalOpen(true)}
+        canRequestCopy={canRequestCopy}
+        onRequest={handleRequestCopy}
       />
 
       <BookDetailSynopsis synopsis={currentBook.synopsis} />

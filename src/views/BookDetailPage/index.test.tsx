@@ -62,25 +62,43 @@ const BOOK: Book = {
   freePromoAvailable: false,
 };
 
+const REVIEWER = {
+  _id: 'reviewer-1', token: 'token-abc', name: 'Lucía', lastName: 'Pérez',
+};
+
+// Requesting a copy requires a review channel with a URL. Shaped like the
+// `/session` response: stored channels are `{ url, name }`, with no `selected`.
+const refreshSessionMock = jest.fn().mockResolvedValue(undefined);
+
 const userContextValue = {
   isLogged: true,
+  refreshSession: refreshSessionMock,
   user: {
-    _id: 'reviewer-1', token: 'token-abc', name: 'Lucía', lastName: 'Pérez',
+    ...REVIEWER,
+    reviewerInfo: {
+      description: '',
+      genres: [],
+      formats: [],
+      goodreads: { url: 'https://www.goodreads.com/user/show/1', name: 'Lucía' },
+    },
   },
 } as unknown as React.ContextType<typeof UserContext>;
 
 /** Empty reducer state: the page falls back to the SSR book until a refetch lands. */
 const EMPTY_FETCHED_BOOK = { _id: '' };
 
-function renderPage({ strict = false } = {}) {
-  const tree = (
+function buildTree(contextValue: React.ContextType<typeof UserContext>) {
+  return (
     <ThemeProvider theme={StyledTheme}>
-      <UserContext.Provider value={userContextValue}>
+      <UserContext.Provider value={contextValue}>
         <BookDetailPage book={BOOK} />
       </UserContext.Provider>
     </ThemeProvider>
   );
+}
 
+function renderPage({ strict = false, contextValue = userContextValue } = {}) {
+  const tree = buildTree(contextValue);
   return render(strict ? <React.StrictMode>{tree}</React.StrictMode> : tree);
 }
 
@@ -101,6 +119,135 @@ beforeEach(() => {
 
 afterEach(() => {
   delete global.fetch;
+});
+
+// ─── Review channel gate ─────────────────────────────────────────────────────
+
+describe('BookDetailPage — review channel required to request a copy', () => {
+  const withReviewerInfo = (reviewerInfo: unknown) => ({
+    ...userContextValue,
+    user: { ...REVIEWER, reviewerInfo },
+  } as unknown as React.ContextType<typeof UserContext>);
+
+  it('shows the add-channel link instead of the button when reviewerInfo is missing', () => {
+    renderPage({ contextValue: withReviewerInfo(undefined) });
+
+    expect(screen.queryByRole('button', { name: /pedir un ejemplar/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /añadir dónde reseño/i }))
+      .toHaveAttribute('href', '/account?section=spaces');
+  });
+
+  it('shows the add-channel link when reviewerInfo is null (Reviewer.findOne found nothing)', () => {
+    renderPage({ contextValue: withReviewerInfo(null) });
+
+    expect(screen.queryByRole('button', { name: /pedir un ejemplar/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /añadir dónde reseño/i })).toBeInTheDocument();
+  });
+
+  it('shows the add-channel link when the only channel has a blank url', () => {
+    renderPage({
+      contextValue: withReviewerInfo({
+        description: '',
+        genres: [],
+        formats: [],
+        blog: { url: '  ', name: 'Mi blog' },
+      }),
+    });
+
+    expect(screen.queryByRole('button', { name: /pedir un ejemplar/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /añadir dónde reseño/i })).toBeInTheDocument();
+  });
+
+  it('shows the request button when a stored channel has a url (no `selected` flag)', () => {
+    renderPage();
+
+    expect(screen.getByRole('button', { name: /pedir un ejemplar/i })).toBeEnabled();
+    expect(screen.queryByRole('link', { name: /añadir dónde reseño/i })).not.toBeInTheDocument();
+  });
+
+  it('shows the sign-up prompt, not the channel notice, to a logged-out visitor', () => {
+    renderPage({
+      contextValue: {
+        isLogged: false,
+        refreshSession: refreshSessionMock,
+        user: {},
+      } as unknown as React.ContextType<typeof UserContext>,
+    });
+
+    expect(screen.getByRole('link', { name: /crear cuenta gratis/i })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /añadir dónde reseño/i })).not.toBeInTheDocument();
+  });
+});
+
+// ─── Session resync on visit ─────────────────────────────────────────────────
+// Channels can change outside this tab (another device, admin edits), so the
+// page must not trust a context loaded earlier.
+
+describe('BookDetailPage — resyncing the session on visit', () => {
+  const loggedOutContext = {
+    isLogged: false,
+    refreshSession: refreshSessionMock,
+    user: {},
+  } as unknown as React.ContextType<typeof UserContext>;
+
+  it('refreshes the session once on mount when logged in', () => {
+    renderPage();
+    expect(refreshSessionMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not refresh the session when logged out', () => {
+    renderPage({ contextValue: loggedOutContext });
+    expect(refreshSessionMock).not.toHaveBeenCalled();
+  });
+
+  it('refreshes when the user id becomes available after the initial session load', () => {
+    const { rerender } = renderPage({ contextValue: loggedOutContext });
+    expect(refreshSessionMock).not.toHaveBeenCalled();
+
+    rerender(buildTree(userContextValue));
+
+    expect(refreshSessionMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not refresh again when the refresh replaces the user object', () => {
+    // The refresh's own setUser yields a new `user` with the same _id: keying the
+    // effect on `user` identity would loop.
+    const { rerender } = renderPage();
+    rerender(buildTree({
+      ...userContextValue,
+      user: { ...userContextValue.user },
+    }));
+
+    expect(refreshSessionMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes an open contact modal when the refreshed reviewerInfo turns null', async () => {
+    // The user can open the modal before the on-visit refresh lands.
+    const user = userEvent.setup();
+    const { rerender } = renderPage();
+    await user.click(screen.getByRole('button', { name: /pedir un ejemplar/i }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    rerender(buildTree({
+      ...userContextValue,
+      user: { ...userContextValue.user, reviewerInfo: null },
+    } as unknown as React.ContextType<typeof UserContext>));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('shows the add-channel gate once the refreshed reviewerInfo turns null', () => {
+    const { rerender } = renderPage();
+    expect(screen.getByRole('button', { name: /pedir un ejemplar/i })).toBeInTheDocument();
+
+    rerender(buildTree({
+      ...userContextValue,
+      user: { ...userContextValue.user, reviewerInfo: null },
+    } as unknown as React.ContextType<typeof UserContext>));
+
+    expect(screen.queryByRole('button', { name: /pedir un ejemplar/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /añadir dónde reseño/i })).toBeInTheDocument();
+  });
 });
 
 // ─── Refetch after an order ──────────────────────────────────────────────────

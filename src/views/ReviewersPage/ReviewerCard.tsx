@@ -8,6 +8,7 @@ import { Reviewer } from '../../interfaces/reviewer';
 import buildFullName from '../../utils/buildFullName';
 import { isOptimizedImageHost } from '../../utils/imageHost';
 import REVIEW_CHANNELS from '../../utils/constants/reviewChannels';
+import isActiveChannel from '../../utils/isActiveChannel';
 
 // ─── Styled components ─────────────────────────────────────────────────────
 
@@ -284,14 +285,12 @@ const ReviewerCard: React.FC<ReviewerCardProps> = ({ reviewer }) => {
     return () => window.removeEventListener('resize', measure);
   }, [isDescriptionExpanded, description]);
 
-  // Channels: only render those with a non-empty url. Resolve the channel
-  // data up front because newer channels (tiktok, podcast) may be missing
-  // entirely on older reviewer documents.
+  // Channels: only render active ones (non-blank url, see isActiveChannel).
   const activeChannels = REVIEW_CHANNELS.flatMap(({
     key, label, chipLabel, Icon,
   }) => {
     const channel = reviewer[key];
-    return channel?.url?.trim()
+    return isActiveChannel(channel)
       ? [{
         key, label: chipLabel ?? label, Icon, channel,
       }]

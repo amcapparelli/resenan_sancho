@@ -68,7 +68,7 @@ const defaultMediaValues = {
 
 const SpacesSection: React.FC = (): JSX.Element => {
   const { t } = useTranslation();
-  const { user, setUserLogged } = useContext(UserContext);
+  const { user, setUserLogged, refreshSession } = useContext(UserContext);
   const [requestReviewer, reviewerResponse] = useFetchReviewer();
   const [isEditing, setIsEditing] = useState<boolean>(false);
   const [mediaForm, setMediaForm, loadForm] = useForm({
@@ -195,6 +195,11 @@ const SpacesSection: React.FC = (): JSX.Element => {
         label: `${user.name} ${user.lastName || ''}`,
       });
     }
+    // Set once the server has answered. The backend persists the reviewer
+    // before calling Mailchimp and may still answer `success: false` (e.g. the
+    // member is already on the list), so the response isn't a reliable signal
+    // of what was saved: after any answer we resync from the DB instead.
+    let serverResponded = false;
     try {
       setLoading(true);
       const res = await fetch(URL, {
@@ -209,6 +214,7 @@ const SpacesSection: React.FC = (): JSX.Element => {
         },
       });
       const resJSON = await res.json();
+      serverResponded = true;
       const { message, success, reviewer } = resJSON;
       if (resJSON.error) {
         setResponse({
@@ -226,6 +232,13 @@ const SpacesSection: React.FC = (): JSX.Element => {
       setResponse(error);
     } finally {
       setLoading(false);
+      if (serverResponded) {
+        // Fresh `reviewerInfo` for the rest of the app (e.g. the book detail
+        // request gate), and a reviewer refetch so the form switches to edit
+        // mode (PUT) if the document now exists.
+        refreshSession();
+        requestReviewer(user._id);
+      }
     }
   };
 

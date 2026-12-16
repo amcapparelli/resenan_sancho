@@ -38,10 +38,13 @@ const buildReviewer = (amazonUrl: string) => ({
   amazon: { url: amazonUrl, name: 'Mi perfil' },
 });
 
-const renderSection = (): void => {
+const renderSection = (
+  refreshSession: jest.Mock = jest.fn().mockResolvedValue(undefined),
+): void => {
   const contextValue = {
     user,
     setUserLogged: jest.fn(),
+    refreshSession,
   } as unknown as React.ContextType<typeof UserContext>;
 
   render(
@@ -328,5 +331,126 @@ describe('SpacesSection — saved TikTok and Podcast channels', () => {
     const body = JSON.parse(options.body as string);
     expect(body.tiktok).toEqual({ selected: true, ...SAVED_TIKTOK });
     expect(body.podcast).toEqual({ selected: true, ...SAVED_PODCAST });
+  });
+});
+
+// ─── Resync after saving ─────────────────────────────────────────────────────
+// Bug: the backend persists the reviewer BEFORE calling Mailchimp and answers
+// `success: false` when Mailchimp fails, so the DB had the channel while the
+// in-memory session didn't (the book detail gate kept asking for a channel
+// until a reload) and the form stayed in create mode (a re-save POSTed again).
+
+describe('SpacesSection — resync with the server after saving', () => {
+  const SAVED_REVIEWER = {
+    ...REVIEWER_WITHOUT_NEW_CHANNELS,
+    blog: { url: 'https://milibroteca.blog', name: 'Mi blog' },
+  };
+
+  /** GET reviewer returns `reviewerSequence` in order (the last one repeats);
+   * saves answer with `saveResult`. */
+  const mockServer = (
+    reviewerSequence: Array<Record<string, unknown>>,
+    saveResult: () => Promise<unknown>,
+  ): jest.Mock => {
+    let reviewerCalls = 0;
+    return jest.fn((url: string) => {
+      if (url.startsWith(REVIEWER_URL)) {
+        const reviewer = reviewerSequence[Math.min(reviewerCalls, reviewerSequence.length - 1)];
+        reviewerCalls += 1;
+        return Promise.resolve({ json: () => Promise.resolve({ reviewer }) });
+      }
+      if (url === REGISTER_BLOG_URL) return saveResult();
+      throw new Error(`Unexpected fetch call: ${url}`);
+    });
+  };
+
+  const respondWith = (body: Record<string, unknown>) => () => Promise.resolve({
+    json: () => Promise.resolve(body),
+  });
+
+  const reviewerFetchCount = (): number => (
+    (global.fetch as jest.Mock).mock.calls.filter(([url]) => url.startsWith(REVIEWER_URL)).length
+  );
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('refreshes the session after a successful save', async () => {
+    global.fetch = mockServer(
+      [SAVED_REVIEWER],
+      respondWith({ success: true, message: 'Guardado', reviewer: SAVED_REVIEWER }),
+    ) as unknown as typeof fetch;
+    const refreshSession = jest.fn().mockResolvedValue(undefined);
+    renderSection(refreshSession);
+    await waitForReviewerLoaded();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+
+    await waitFor(() => expect(refreshSession).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(reviewerFetchCount()).toBe(2));
+  });
+
+  it('refreshes the session even when the server answers success: false', async () => {
+    global.fetch = mockServer(
+      [SAVED_REVIEWER],
+      respondWith({ success: false, message: 'Error con Mailchimp' }),
+    ) as unknown as typeof fetch;
+    const refreshSession = jest.fn().mockResolvedValue(undefined);
+    renderSection(refreshSession);
+    await waitForReviewerLoaded();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+
+    await waitFor(() => expect(refreshSession).toHaveBeenCalledTimes(1));
+  });
+
+  it('does not refresh the session when the request fails on the network', async () => {
+    global.fetch = mockServer(
+      [SAVED_REVIEWER],
+      () => Promise.reject(new Error('Network down')),
+    ) as unknown as typeof fetch;
+    const refreshSession = jest.fn().mockResolvedValue(undefined);
+    renderSection(refreshSession);
+    await waitForReviewerLoaded();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+
+    await waitFor(() => expect(saveCalls()).toHaveLength(1));
+    expect(refreshSession).not.toHaveBeenCalled();
+    expect(reviewerFetchCount()).toBe(1);
+  });
+
+  it('switches a first-time reviewer to PUT when the POST saved but answered success: false', async () => {
+    // First GET: no reviewer document yet. After the POST, it exists.
+    global.fetch = mockServer(
+      [{}, SAVED_REVIEWER],
+      respondWith({ success: false, message: 'Error con Mailchimp' }),
+    ) as unknown as typeof fetch;
+    renderSection();
+    await waitFor(() => expect(reviewerFetchCount()).toBe(1));
+
+    // Minimum valid form: a genre, a format, a description and one channel.
+    await userEvent.click(screen.getAllByRole('checkbox', { name: /^genres\./ })[0]);
+    await userEvent.click(screen.getByRole('checkbox', { name: 'ePUB' }));
+    await userEvent.type(
+      screen.getByLabelText('Cómo te gusta escribir tus reseñas'),
+      REVIEWER_WITHOUT_NEW_CHANNELS.description,
+    );
+    await userEvent.click(screen.getByRole('switch', { name: 'Activar Blog' }));
+    await userEvent.type(screen.getByLabelText('Nombre del perfil'), SAVED_REVIEWER.blog.name);
+    await userEvent.type(screen.getByLabelText('URL'), SAVED_REVIEWER.blog.url);
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+
+    await waitFor(() => expect(saveCalls()).toHaveLength(1));
+    expect(saveCalls()[0][1].method).toBe('post');
+    // The refetched document loads into the form (edit mode).
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Activar Blog' }))
+      .toHaveAttribute('aria-checked', 'true'));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+
+    await waitFor(() => expect(saveCalls()).toHaveLength(2));
+    expect(saveCalls()[1][1].method).toBe('put');
   });
 });

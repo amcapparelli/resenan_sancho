@@ -14,6 +14,7 @@ import BookDetailCTA from './BookDetailCTA';
 interface BookDetailHeroProps {
   book: Book;
   isLoggedIn: boolean;
+  canRequestCopy: boolean;
   onRequest: () => void;
 }
 
@@ -247,6 +248,7 @@ const MetaItem = styled.span`
 const BookDetailHero: React.FC<BookDetailHeroProps> = ({
   book,
   isLoggedIn,
+  canRequestCopy,
   onRequest,
 }) => {
   const { t } = useTranslation();
@@ -330,6 +332,7 @@ const BookDetailHero: React.FC<BookDetailHeroProps> = ({
           {/* CTA */}
           <BookDetailCTA
             isLoggedIn={isLoggedIn}
+            canRequestCopy={canRequestCopy}
             copies={book.copies}
             onRequest={onRequest}
           />
