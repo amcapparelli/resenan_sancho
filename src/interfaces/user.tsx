@@ -27,7 +27,7 @@ export interface UserLogged extends User {
     amazon?: Media,
     tiktok?: Media,
     podcast?: Media,
-  }
+  } | null
 }
 
 export interface IUserContext {
@@ -37,4 +37,6 @@ export interface IUserContext {
   logoutRequest(): void,
   loading: boolean,
   resetUser(): void,
+  // Re-fetches /session; never logs the user out if it fails.
+  refreshSession(): Promise<void>,
 }

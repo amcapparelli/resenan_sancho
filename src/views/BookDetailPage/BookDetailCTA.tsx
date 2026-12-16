@@ -8,9 +8,18 @@ import formatAvailableCopies from '../../utils/formatAvailableCopies';
 
 interface BookDetailCTAProps {
   isLoggedIn: boolean;
+  // Only read when logged in: requesting a copy requires at least one review
+  // channel so the author knows where the review will be published.
+  canRequestCopy: boolean;
   copies: number;
   onRequest: () => void;
 }
+
+// ─── Constants ───────────────────────────────────────────────────────────────
+
+const NO_CHANNEL_NOTICE = 'Para pedir un ejemplar, añade dónde publicas tus reseñas y así quien escribió el libro sabrá dónde leerte. No necesitas un blog: basta con tu perfil de Amazon o Goodreads.';
+
+const ADD_CHANNEL_HREF = '/account?section=spaces';
 
 // ─── Shared reduced-motion guard ─────────────────────────────────────────────
 
@@ -33,7 +42,7 @@ const Section = styled.section`
   gap: 10px;
 `;
 
-const UnauthText = styled.p`
+const NoticeText = styled.p`
   font-family: 'Source Sans 3', sans-serif;
   font-size: 14px;
   color: ${({ theme }) => theme.ink};
@@ -41,7 +50,7 @@ const UnauthText = styled.p`
   margin: 0;
 `;
 
-const UnauthRow = styled.div`
+const NoticeRow = styled.div`
   display: flex;
   align-items: center;
   gap: 14px;
@@ -149,6 +158,7 @@ const RequestButton = styled.button`
 
 const BookDetailCTA: React.FC<BookDetailCTAProps> = ({
   isLoggedIn,
+  canRequestCopy,
   copies,
   onRequest,
 }) => {
@@ -169,21 +179,39 @@ const BookDetailCTA: React.FC<BookDetailCTAProps> = ({
             </AvailabilityText>
           </AvailabilityRow>
 
-          <RequestButton
-            onClick={onRequest}
-            disabled={!isAvailable}
-            aria-label={isAvailable ? undefined : 'No disponible por ahora'}
-          >
-            Pedir un ejemplar →
-          </RequestButton>
+          {canRequestCopy ? (
+            <RequestButton
+              onClick={onRequest}
+              disabled={!isAvailable}
+              aria-label={isAvailable ? undefined : 'No disponible por ahora'}
+            >
+              Pedir un ejemplar →
+            </RequestButton>
+          ) : (
+            // Shown regardless of stock: the missing channel is the blocker the
+            // user can act on, even if copies come back later.
+            <>
+              <NoticeText>
+                {NO_CHANNEL_NOTICE}
+              </NoticeText>
+              <NoticeRow>
+                <PrimaryButtonAnchor
+                  href={ADD_CHANNEL_HREF}
+                  aria-label="Añadir dónde reseño en Mis reseñas literarias, en tu cuenta"
+                >
+                  Añadir dónde reseño →
+                </PrimaryButtonAnchor>
+              </NoticeRow>
+            </>
+          )}
         </>
       ) : (
         <>
-          <UnauthText>
+          <NoticeText>
             Para pedir un ejemplar necesitas una cuenta gratuita.
-          </UnauthText>
+          </NoticeText>
 
-          <UnauthRow>
+          <NoticeRow>
             <PrimaryButtonAnchor href="/register">
               Crear cuenta gratis →
             </PrimaryButtonAnchor>
@@ -191,7 +219,7 @@ const BookDetailCTA: React.FC<BookDetailCTAProps> = ({
             <LoginLink href={{ pathname: '/login', query: { previous: router.asPath } }}>
               Inicia sesión
             </LoginLink>
-          </UnauthRow>
+          </NoticeRow>
         </>
       )}
     </Section>
